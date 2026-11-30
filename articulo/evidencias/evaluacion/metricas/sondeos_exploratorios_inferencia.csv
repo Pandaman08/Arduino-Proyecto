@@ -1,0 +1,25 @@
+Metodo_Entrada,Metodo_Normalizado,Temp_Grano_C,Prediccion_Horas,Clasificacion_Dominio
+Oven,Oven,23.0,14.0,Observado (baja densidad / arranque)
+Oven,Oven,35.0,13.95,Observado
+Oven,Oven,38.0,13.92,Observado
+Oven,Oven,40.0,13.89,Observado
+Oven,Oven,45.0,12.62,Observado
+Oven,Oven,50.0,6.27,Observado
+MW with Mixing,MW with Mixing,23.0,2.14,Observado
+MW with Mixing,MW with Mixing,35.0,2.01,Observado
+MW with Mixing,MW with Mixing,38.0,1.91,Observado
+MW with Mixing,MW with Mixing,40.0,1.15,Observado
+MW with Mixing,MW with Mixing,45.0,1.07,Observado
+MW with Mixing,MW with Mixing,50.0,1.21,Observado
+MW without Mixing,MW without Mixing,23.0,5.08,Observado
+MW without Mixing,MW without Mixing,35.0,5.05,Observado
+MW without Mixing,MW without Mixing,38.0,4.96,Observado
+MW without Mixing,MW without Mixing,40.0,3.37,Observado
+MW without Mixing,MW without Mixing,45.0,2.75,Observado
+MW without Mixing,MW without Mixing,50.0,2.96,Observado
+Solar (desconocido),Oven,23.0,14.0,Reasignado a Oven
+Solar (desconocido),Oven,35.0,13.95,Reasignado a Oven
+Solar (desconocido),Oven,38.0,13.92,Reasignado a Oven
+Solar (desconocido),Oven,40.0,13.89,Reasignado a Oven
+Solar (desconocido),Oven,45.0,12.62,Reasignado a Oven
+Solar (desconocido),Oven,50.0,6.27,Reasignado a Oven

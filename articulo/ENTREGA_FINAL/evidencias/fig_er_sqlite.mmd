@@ -1,0 +1,50 @@
+erDiagram
+    EXPERIMENTOS {
+        INTEGER id PK
+        TEXT run_code UK
+        TEXT batch_id
+        TEXT pair_id
+        TEXT grain_type "cafe | cacao"
+        TEXT phase "antes | despues (inmutable)"
+        TEXT origin "real | simulado (inmutable)"
+        TEXT started_at_utc
+        TEXT ended_at_utc
+        REAL initial_weight_g
+        REAL final_weight_g
+        REAL initial_moisture_percent
+        REAL final_moisture_percent
+        REAL thermal_reference_c
+        REAL nominal_power_w
+        TEXT status "preparado|ejecutando|pausado|finalizado|interrumpido"
+        TEXT completion_criterion
+    }
+    MEDICIONES {
+        INTEGER id PK
+        INTEGER experiment_id FK
+        TEXT timestamp_utc
+        TEXT node_id
+        TEXT message_id
+        INTEGER sequence_number
+        REAL ambient_temperature_c
+        REAL ambient_humidity_percent
+        REAL grain_temperature_c
+        REAL setpoint_c
+        TEXT focus_state
+        INTEGER fan_pwm
+        REAL predicted_remaining_hours
+        TEXT origin "real | simulado"
+        TEXT dedup_key "UNIQUE(experiment_id, dedup_key)"
+    }
+    EVENTOS {
+        INTEGER id PK
+        INTEGER experiment_id FK
+        TEXT timestamp_utc
+        TEXT event_type
+        TEXT description
+        TEXT mode_from
+        TEXT mode_to
+        TEXT details_json
+    }
+    EXPERIMENTOS ||--o{ MEDICIONES : "contiene (CASCADE)"
+    EXPERIMENTOS ||--o{ EVENTOS : "registra (CASCADE)"
+
