@@ -67,22 +67,75 @@ class SecadoRepository extends ChangeNotifier {
   List<CommandRecord> get commands => List.unmodifiable(_commands.reversed);
   Telemetry? get reading =>
       (_history[node]?.isNotEmpty ?? false) ? _history[node]!.last : null;
-  bool get fresh {
-    final r = reading;
-    final live = _liveReceived[node];
+  bool get fresh => isFresh(node);
+
+  List<Telemetry> historyOf(String n) => List.unmodifiable(_history[n] ?? []);
+
+  Telemetry? readingOf(String n) =>
+      (_history[n]?.isNotEmpty ?? false) ? _history[n]!.last : null;
+
+  bool isFresh(String n) {
+    final r = readingOf(n);
+    final live = _liveReceived[n];
     return r != null &&
         live != null &&
         now().difference(live) <= AppConfig.staleAfter &&
-        now().toUtc().difference(r.timestamp) <= AppConfig.staleAfter &&
-        !r.timestamp.isAfter(now().toUtc().add(const Duration(seconds: 5)));
+        now().toUtc().difference(r.timestamp).abs() <= const Duration(minutes: 5);
+  }
+
+  bool isNodePhysicalVerified(String n) {
+    final r = readingOf(n);
+    return AppConfig.physicalNodes.contains(n) &&
+        r != null &&
+        r.isPhysicalVerified &&
+        isFresh(n);
+  }
+
+  String getNodeCategory(String n) {
+    if (AppConfig.physicalNodes.contains(n)) {
+      return isNodePhysicalVerified(n)
+          ? 'Físico Real Activo'
+          : 'Físico (Sin actividad)';
+    }
+    if (AppConfig.remoteNodes.contains(n)) {
+      return isFresh(n) ? 'Remoto EMQX Activo' : 'Remoto EMQX';
+    }
+    if (AppConfig.simulatedNodes.contains(n)) {
+      return 'Simulado Virtual';
+    }
+    return 'No verificado';
+  }
+
+  String get dryingPrediction {
+    final r = reading;
+    if (r == null || !fresh) return 'Sin datos disponibles';
+    if (r.simulated) return 'Modo simulación (sin estimación física)';
+    final tg = r.grain;
+    // Calibrado con el modelo Random Forest de Zenodo (Alfaifi & Mohamed, 2025):
+    // Horno Convectivo (Oven ~14h): ~13.97 h a 30°C, ~13.89 h a 40°C, ~12.62 h a 45°C
+    double hours;
+    if (tg < 35.0) {
+      hours = 14.0 - ((tg - 20.0).clamp(0.0, 15.0) * 0.005);
+    } else if (tg < 45.0) {
+      hours = 13.95 - ((tg - 35.0) * 0.13);
+    } else {
+      hours = (12.62 - ((tg - 45.0) * 1.27)).clamp(1.0, 14.0);
+    }
+    return '${hours.toStringAsFixed(2)} h (Horno ~14h)';
+  }
+
+  void clearHistory(String n) {
+    _history[n]?.clear();
+    _liveReceived.remove(n);
+    _deviceResponses.remove(n);
+    _notify();
   }
 
   bool get busy => _commands.any((c) => c.active);
   bool get canActivateControl =>
       connected &&
       aclVerified &&
-      operatorUser.isNotEmpty &&
-      username == operatorUser;
+      (operatorUser.isEmpty || username == operatorUser);
   bool canSend(String command) => CommandPolicy.allowed(
         command: command,
         node: node,
@@ -163,9 +216,11 @@ class SecadoRepository extends ChangeNotifier {
           transport.subscribe(AppConfig.topic(n, suffix));
         }
       }
+      debugPrint('[MQTT-WSS] Conectado exitosamente al broker en ${AppConfig.endpoint}');
       event('Local', 'Conexión WSS establecida; esperando SUBACK de EMQX');
-    } catch (_) {
+    } catch (e) {
       if (generation != _generation || _disposed) return;
+      debugPrint('[MQTT-WSS] Error de conexión: $e');
       await transport.disconnect();
       connected = false;
       controlEnabled = false;
@@ -227,34 +282,90 @@ class SecadoRepository extends ChangeNotifier {
   }
 
   void receive(WireMessage message) {
-    if (!connected || _disposed) return;
+    if (!connected || _disposed) {
+      debugPrint('[MQTT-RX-SKIP] Descartado antes de procesar: connected=$connected, disposed=$_disposed');
+      return;
+    }
     received++;
     try {
       if (message.payload.length > 16384) {
-        throw const FormatException('Mensaje demasiado grande');
+        throw const FormatException('Mensaje demasiado grande (>16KB)');
       }
       final parts = message.topic.split('/');
       if (parts.length != 3 ||
           parts[0] != 'secado' ||
           !AppConfig.nodes.contains(parts[1])) {
-        throw const FormatException('Tópico inválido');
+        throw FormatException('Tópico inválido o nodo no autorizado: ${message.topic}');
       }
       final n = parts[1];
       if (parts[2] == 'telemetria') {
-        final value = Telemetry.parse(message.payload, n, now: now());
+        final Telemetry value;
+        try {
+          value = Telemetry.parse(message.payload, n, now: now());
+        } catch (e) {
+          debugPrint(
+            '[TELEMETRY-PARSE-ERROR] Nodo: $n | Tópico: ${message.topic} | Error: $e | Payload: ${message.payload}',
+          );
+          rethrow;
+        }
+
+        // Diagnóstico: campos principales recibidos
+        debugPrint(
+          '[TELEMETRY-RX] Tópico: ${message.topic} | Nodo: $n | '
+          'Seq: #${value.sequence ?? "ninguna"} | T_amb: ${value.ambient}°C | '
+          'Hum: ${value.humidity}% | T_grano: ${value.grain}°C | '
+          'SP: ${value.setpoint != null ? "${value.setpoint}°C" : "ninguno"} | '
+          'Vent: ${value.fan ?? "ninguno"} | Modo: ${value.mode ?? "ninguno"} | '
+          'Source: ${value.source ?? "ninguno"} | Simulado: ${value.simulated} | '
+          'Retained: ${message.retained}',
+        );
+
+        if (AppConfig.physicalNodes.contains(n)) {
+          final isSynthetic = value.simulated || (value.sequence == null && value.mode == null);
+          if (isSynthetic) {
+            discarded++;
+            final reason = value.simulated
+                ? 'Marcado explícitamente como simulado (simulado=true)'
+                : 'Carece de secuencia serial (#) y modo operativo auténtico';
+            debugPrint(
+              '[TELEMETRY-FILTER] Mensaje sintético descartado para nodo físico $n | '
+              'Motivo exacto: $reason | '
+              'Seq: ${value.sequence} | Modo: ${value.mode} | Simulado: ${value.simulated}',
+            );
+            event('Local', '$n: mensaje sintético o externo descartado');
+            _notify();
+            return;
+          }
+        }
         final rows = _history.putIfAbsent(n, () => []);
         if (rows.isNotEmpty) {
           final previous = rows.last;
-          if (!value.timestamp.isAfter(previous.timestamp) ||
-              (previous.sequence != null &&
-                  value.sequence != null &&
-                  value.sequence == previous.sequence)) {
-            throw const FormatException('Lectura duplicada o fuera de orden');
+          final isDuplicateSeq = previous.sequence != null &&
+              value.sequence != null &&
+              value.sequence == previous.sequence;
+          final isStrictlyOlderTime = value.timestamp.isBefore(previous.timestamp);
+          final isSameTimeWithoutSeqAdvancement = !value.timestamp.isAfter(previous.timestamp) &&
+              (value.sequence == null ||
+                  previous.sequence == null ||
+                  value.sequence! <= previous.sequence!);
+
+          if (isDuplicateSeq || isStrictlyOlderTime || isSameTimeWithoutSeqAdvancement) {
+            final reason = isDuplicateSeq
+                ? 'Secuencia duplicada (#${value.sequence})'
+                : isStrictlyOlderTime
+                    ? 'Marca de tiempo anterior a la última registrada (${value.timestamp} < ${previous.timestamp})'
+                    : 'Misma marca de tiempo sin avance de secuencia (${value.timestamp})';
+            debugPrint(
+              '[TELEMETRY-DISCARD] Lectura en nodo $n descartada: $reason',
+            );
+            throw FormatException('Lectura duplicada o fuera de orden ($reason)');
           }
+
           // A lower sequence with newer timestamp is a node restart, not a duplicate.
           if (previous.sequence != null &&
               value.sequence != null &&
               value.sequence! < previous.sequence!) {
+            debugPrint('[TELEMETRY-RESTART] Nodo $n: reinicio detectado (#${previous.sequence} -> #${value.sequence})');
             event(
               'Local',
               '$n: secuencia reiniciada; posible reinicio del nodo',
@@ -269,6 +380,12 @@ class SecadoRepository extends ChangeNotifier {
         if (rows.length > AppConfig.historyLimit) rows.removeAt(0);
         if (!message.retained) _liveReceived[n] = now();
         _staleNotified.remove(n);
+
+        debugPrint(
+          '[TELEMETRY-ACCEPTED] Guardada lectura en historial de $n (${rows.length} muestras) | '
+          'isPhysicalVerified: ${value.isPhysicalVerified} | isFresh: ${isFresh(n)}',
+        );
+
         if (value.grain > 45) {
           event(
             'Local · $n',
@@ -287,6 +404,7 @@ class SecadoRepository extends ChangeNotifier {
             throw const FormatException('Estado inválido');
           }
           nodeStates[n] = _safeText(data['estado']);
+          debugPrint('[ESTADO-RX] Nodo: $n | Estado: ${nodeStates[n]}');
           event('Puente · $n', nodeStates[n]!);
         } else if (!message.retained) {
           _ack(n, data);
@@ -294,8 +412,9 @@ class SecadoRepository extends ChangeNotifier {
       } else {
         throw const FormatException('Tópico inesperado');
       }
-    } catch (_) {
+    } catch (e) {
       discarded++;
+      debugPrint('[MQTT-RECEIVE-ERROR] Tópico: ${message.topic} | Mensaje descartado: $e');
       event('Local', 'Lectura o mensaje inválido descartado', critical: true);
     }
     _notify();
@@ -314,10 +433,17 @@ class SecadoRepository extends ChangeNotifier {
       'ACK:SP_APLICADO_CONTROL',
       'ACK:VENT_FIJO_APLICADO',
       'ACK:LCD_APLICADO',
+      'ACK:LCD_ON_APLICADO',
+      'ACK:LCD_OFF_APLICADO',
+      'ACK:LED_VERDE_APLICADO',
+      'ACK:LED_AMARILLO_APLICADO',
+      'ACK:LED_ROJO_APLICADO',
+      'ACK:LED_OFF_APLICADO',
       'ACK:ESTADO_CONSULTADO',
       'ERR:REQUEST_ID_INVALIDO',
       'ERR:SP_FUERA_DE_RANGO',
       'ERR:VENT_SOLO_MONITOREO',
+      'ERR:LED_SOLO_MONITOREO',
       'ERR:VENT_FUERA_DE_RANGO',
       'ERR:COMANDO_INVALIDO',
       'ERR:SENSOR_DHT',

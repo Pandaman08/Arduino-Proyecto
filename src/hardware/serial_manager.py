@@ -5,6 +5,7 @@ Gestiona el ciclo de vida del puerto COM/tty, parseo de tramas y filtrado de rui
 
 import time
 import os
+import re
 from dataclasses import dataclass
 from typing import Optional, List, Tuple
 import numpy as np
@@ -54,10 +55,13 @@ def detect_available_ports() -> List[str]:
 
 def get_default_port() -> str:
     """Devuelve un puerto serial sugerido según el sistema operativo."""
+    env_port = os.getenv("SERIAL_PORT")
+    if env_port:
+        return env_port
     ports = detect_available_ports()
     if ports:
         return ports[0]
-    return "COM3" if os.name == 'nt' else "/dev/ttyUSB0"
+    return "COM5" if os.name == 'nt' else "/dev/ttyUSB0"
 
 
 def parse_telemetry_line(raw_line: str) -> Optional[TelemetryReading]:
@@ -164,7 +168,11 @@ class SerialManager:
     """
 
     def __init__(self, port: str, baudrate: int = DEFAULT_BAUDRATE, timeout: float = SERIAL_TIMEOUT_SECONDS):
-        self.port = port
+        clean_port = port.strip()
+        m = re.match(r"^COM0*(\d+)$", clean_port, re.IGNORECASE)
+        if os.name == "nt" and m:
+            clean_port = f"COM{m.group(1)}"
+        self.port = clean_port
         self.baudrate = baudrate
         self.timeout = timeout
         self._serial: Optional[serial.Serial] = None

@@ -40,6 +40,22 @@ void main() {
     expect(r.sequence, 3);
     expect(r.heater, isNull);
   });
+  test('source y verificacion fisica autentica', () {
+    final r = parse({
+      'node_id': 'secador_01',
+      'timestamp': time.toIso8601String(),
+      'sequence': 10,
+      't_amb': 28.0,
+      'hum': 60.0,
+      't_grano': 29.0,
+      'simulado': false,
+      'modo': 'MONITOREO',
+      'source': 'bridge',
+    });
+    expect(r.source, 'bridge');
+    expect(r.isPhysicalVerified, true);
+    expect(r.isCriticalGrainTemp, false);
+  });
   test('JSON corrupto y tipo raíz', () {
     for (final raw in ['{', '[]', 'null']) {
       expect(() => Telemetry.parse(raw, 'secador_01'), throwsFormatException);

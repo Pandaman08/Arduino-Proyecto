@@ -1,49 +1,41 @@
 """
-Pruebas Unitarias para el Control de Temperatura Ideal y Agrometeorología Regional (Perú).
-Valida predicción de consignas por región, semáforo LED y modulación de ventilador.
+Pruebas Unitarias para el Control de Temperatura y Evaluación Agronómica del Grano.
+Valida límites bioseguros (SCA / Cenicafé), semáforo térmico y modulación de ventilador.
 """
 
 import pytest
-from src.ml.regional_drying import predict_ideal_temperature, evaluate_thermal_state
+from src.ml.regional_drying import (
+    evaluate_thermal_state,
+    get_agronomic_safety_range,
+    is_grain_overheated,
+    calculate_optimal_setpoint,
+)
 from src.config import (
-    PERU_REGIONS_DATA,
     DEFAULT_IDEAL_TEMP,
     TOLERANCIA_IDEAL_TEMP,
-    UMBRAL_CERCA_TEMP
+    UMBRAL_CERCA_TEMP,
+    CRITICAL_GRAIN_OVERHEAT_THRESHOLD,
+    AGRONOMIC_MIN_SAFE_TEMP,
+    AGRONOMIC_MAX_SAFE_TEMP,
 )
 
 
-def test_predict_ideal_temperature_regions():
-    """Valida que cada región del Perú obtenga consignas térmicas coherentes en escala prototipo."""
-    for region_name in PERU_REGIONS_DATA:
-        temp_ideal = predict_ideal_temperature(
-            region_name=region_name,
-            hum_ambiente=70.0,
-            temp_ambiente=26.0
-        )
-        assert isinstance(temp_ideal, float)
-        # La temperatura prototipo debe mantenerse en el rango de demo en vivo (20°C a 28.5°C)
-        assert 20.0 <= temp_ideal <= 28.5
+def test_agronomic_safety_range():
+    """Valida que los límites agronómicos respeten la ventana biosegura (35°C a 40°C)."""
+    min_temp, max_temp = get_agronomic_safety_range()
+    assert min_temp == 35.0
+    assert max_temp == 40.0
+    assert min_temp == AGRONOMIC_MIN_SAFE_TEMP
+    assert max_temp == AGRONOMIC_MAX_SAFE_TEMP
 
 
-def test_predict_ideal_temperature_san_martin_vs_cajamarca():
-    """
-    San Martín (alta precipitación y humedad) debe requerir mayor temperatura
-    de secado que Cajamarca (clima más seco) para prevenir proliferación de moho.
-    """
-    temp_sm = predict_ideal_temperature("San Martín (Moyobamba / Tarapoto)", hum_ambiente=85.0, temp_ambiente=28.0)
-    temp_caj = predict_ideal_temperature("Cajamarca (Jaén / San Ignacio)", hum_ambiente=60.0, temp_ambiente=24.0)
-
-    assert temp_sm > temp_caj
-    assert temp_sm >= 25.0
-    assert temp_caj <= 23.5
-
-
-def test_predict_ideal_temperature_la_libertad():
-    """Valida la predicción de temperatura ideal para La Libertad (Pataz / Otuzco / Bolívar)."""
-    # En condiciones base típicas (humedad 68%, temperatura 25°C), debe ser exactamente la temperatura base (23.0°C)
-    temp_libertad = predict_ideal_temperature("La Libertad (Pataz / Otuzco / Bolívar)", hum_ambiente=68.0, temp_ambiente=25.0)
-    assert temp_libertad == 23.0
+def test_is_grain_overheated_critical_threshold():
+    """Valida la detección del umbral crítico letal (45°C)."""
+    assert not is_grain_overheated(38.0)
+    assert not is_grain_overheated(40.0)
+    assert not is_grain_overheated(45.0)
+    assert is_grain_overheated(45.1)
+    assert is_grain_overheated(50.0)
 
 
 def test_evaluate_thermal_state_green_target_reached():
@@ -83,4 +75,18 @@ def test_evaluate_thermal_state_red_far_from_target():
         assert led == "ROJO"
         assert pwm == 255  # 100% PWM
         assert "100%" in label
+
+
+def test_calculate_optimal_setpoint():
+    """Valida el cálculo de consigna según psicrometría y límites SCA."""
+    # Escala prototipo (~23°C base)
+    assert calculate_optimal_setpoint(24.0, 60.0, is_prototype_scale=True) == 23.0
+    assert calculate_optimal_setpoint(24.0, 80.0, is_prototype_scale=True) == 24.0  # Alta humedad: +1°C
+    assert calculate_optimal_setpoint(24.0, 40.0, is_prototype_scale=True) == 22.0  # Baja humedad: -1°C
+
+    # Escala real agroindustrial (38°C base, límites 35°C a 40°C)
+    assert calculate_optimal_setpoint(28.0, 60.0, is_prototype_scale=False) == 38.0
+    assert calculate_optimal_setpoint(28.0, 85.0, is_prototype_scale=False) == 39.0
+    assert calculate_optimal_setpoint(28.0, 35.0, is_prototype_scale=False) == 37.0
+
 

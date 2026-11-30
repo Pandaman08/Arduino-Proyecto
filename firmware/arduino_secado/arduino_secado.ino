@@ -11,6 +11,7 @@
 // primero debe confirmarse el hardware y una carga de baja tensión protegida.
 
 #include <Arduino.h>
+#include <Wire.h>
 #include <DHT.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
@@ -28,13 +29,13 @@ const uint8_t PIN_VENTILADOR = 9;
 const uint8_t PIN_FOCO_RELE = 8;  // Reservado; no activo mientras ENABLE_HEATER=0.
 
 const unsigned long SAMPLE_INTERVAL_MS = 2000UL;
-const unsigned long DS_CONVERSION_MS = 200UL;
+const unsigned long DS_CONVERSION_MS = 350UL;
 const unsigned long CONTROL_WATCHDOG_MS = 15000UL;
 const unsigned long HEATER_MIN_SWITCH_MS = 5000UL;
 const float SETPOINT_MIN_C = 10.0;
 const float SETPOINT_MAX_C = 50.0;
 const float MAX_SAFE_GRAIN_C = 45.0;
-const float HYSTERESIS_C = 0.8;
+const float HYSTERESIS_C = 0.15;
 
 DHT dht(PIN_DHT, DHT_SENSOR_TYPE);
 OneWire oneWire(PIN_ONEWIRE);
@@ -50,6 +51,11 @@ bool alarmaSeguridad = false;
 bool watchdogDisparado = false;
 bool calefactorActivo = false;
 bool sensorValido = false;
+bool ledManual = false;
+bool lcdBacklightOn = true;
+uint8_t dhtFailCount = 0;
+uint8_t dsFailCount = 0;
+unsigned long lcdCustomUntil = 0;
 uint8_t pwmVentiladorFijo = 0;
 uint8_t pwmVentiladorActual = 0;
 unsigned long ultimoMuestreo = 0;
@@ -99,12 +105,14 @@ void setFan(uint8_t pwm) {
 void safeOutputs() {
   setHeater(false);
   setFan(0);
+  ledManual = false;
   setLeds(false, false, false);
 }
 
 void alarmOutputs() {
   setHeater(false);
   setFan(255);
+  ledManual = false;
   setLeds(false, false, true);
 }
 
@@ -153,6 +161,7 @@ void showStatus() {
 }
 
 void showLcd() {
+  if (!lcdBacklightOn || millis() < lcdCustomUntil) return;
   lcd.setCursor(0, 0);
   lcd.print("T:");
   lcd.print(tempAmbiente, 1);
@@ -182,6 +191,7 @@ void setMode(OperatingMode newMode) {
   modoActual = newMode;
   telemetriaActiva = true;
   alarmaSeguridad = false;
+  ledManual = false;
   if (newMode == MODE_MONITOREO) {
     setHeater(false);
     setFan(pwmVentiladorFijo);
@@ -208,7 +218,9 @@ void applyControl() {
   if (modoActual == MODE_MONITOREO) {
     setHeater(false);
     setFan(pwmVentiladorFijo);
-    setLeds(pwmVentiladorFijo > 0, pwmVentiladorFijo == 0, false);
+    if (!ledManual) {
+      setLeds(pwmVentiladorFijo > 0, pwmVentiladorFijo == 0, false);
+    }
     return;
   }
 
@@ -260,12 +272,17 @@ void finishSensorConversion() {
   float grain = sensorGrano.getTempCByIndex(0);
   conversionPendiente = false;
   if (grain == DEVICE_DISCONNECTED_C || grain < -10.0 || grain > 85.0) {
-    sensorValido = false;
-    err("SENSOR_DS18B20");
-    safeOutputs();
-    return;
+    dsFailCount++;
+    if (dsFailCount >= 3 || tempGrano == 0.0) {
+      sensorValido = false;
+      err("SENSOR_DS18B20");
+      safeOutputs();
+      return;
+    }
+  } else {
+    dsFailCount = 0;
+    tempGrano = grain;
   }
-  tempGrano = grain;
   sensorValido = true;
   applyControl();
   showLcd();
@@ -276,13 +293,18 @@ void startSensorSample() {
   float amb = dht.readTemperature();
   float hum = dht.readHumidity();
   if (isnan(amb) || isnan(hum) || amb < -10.0 || amb > 80.0 || hum < 0.0 || hum > 100.0) {
-    sensorValido = false;
-    err("SENSOR_DHT");
-    safeOutputs();
-    return;
+    dhtFailCount++;
+    if (dhtFailCount >= 3 || tempAmbiente == 0.0) {
+      sensorValido = false;
+      err("SENSOR_DHT");
+      safeOutputs();
+      return;
+    }
+  } else {
+    dhtFailCount = 0;
+    tempAmbiente = amb;
+    humedadAmbiente = hum;
   }
-  tempAmbiente = amb;
-  humedadAmbiente = hum;
   sensorGrano.requestTemperatures();
   inicioConversion = millis();
   conversionPendiente = true;
@@ -322,6 +344,7 @@ void processCommand(String command) {
   if (upper == "V" || upper == "A" || upper == "R") {
     modoActual = MODE_MONITOREO;
     telemetriaActiva = true;
+    ledManual = true;
     pwmVentiladorFijo = upper == "V" ? 153 : (upper == "A" ? 255 : 0);
     setFan(pwmVentiladorFijo);
     setLeds(upper == "V", upper == "A", upper == "R");
@@ -331,6 +354,7 @@ void processCommand(String command) {
   if (upper == "1" || upper == "2" || upper == "0") {
     modoActual = MODE_MONITOREO;
     telemetriaActiva = true;
+    ledManual = false;
     pwmVentiladorFijo = upper == "1" ? 153 : (upper == "2" ? 255 : 0);
     setFan(pwmVentiladorFijo);
     setLeds(pwmVentiladorFijo > 0, pwmVentiladorFijo == 0, false);
@@ -364,7 +388,63 @@ void processCommand(String command) {
     ack("VENT_FIJO_APLICADO");
     return;
   }
+  if (upper == "LED:VERDE") {
+    if (modoActual == MODE_CONTROL) {
+      err("LED_SOLO_MONITOREO");
+      return;
+    }
+    ledManual = true;
+    setLeds(true, false, false);
+    ack("LED_VERDE_APLICADO");
+    return;
+  }
+  if (upper == "LED:AMARILLO") {
+    if (modoActual == MODE_CONTROL) {
+      err("LED_SOLO_MONITOREO");
+      return;
+    }
+    ledManual = true;
+    setLeds(false, true, false);
+    ack("LED_AMARILLO_APLICADO");
+    return;
+  }
+  if (upper == "LED:ROJO") {
+    if (modoActual == MODE_CONTROL) {
+      err("LED_SOLO_MONITOREO");
+      return;
+    }
+    ledManual = true;
+    setLeds(false, false, true);
+    ack("LED_ROJO_APLICADO");
+    return;
+  }
+  if (upper == "LED:OFF") {
+    if (modoActual == MODE_CONTROL) {
+      err("LED_SOLO_MONITOREO");
+      return;
+    }
+    ledManual = true;
+    setLeds(false, false, false);
+    ack("LED_OFF_APLICADO");
+    return;
+  }
+  if (upper == "LCD:ON") {
+    lcdBacklightOn = true;
+    lcdCustomUntil = 0;
+    lcd.backlight();
+    showLcd();
+    ack("LCD_ON_APLICADO");
+    return;
+  }
+  if (upper == "LCD:OFF") {
+    lcdBacklightOn = false;
+    lcd.noBacklight();
+    lcd.clear();
+    ack("LCD_OFF_APLICADO");
+    return;
+  }
   if (upper.startsWith("D:")) {
+    lcdCustomUntil = millis() + 10000UL;
     lcd.clear();
     lcd.setCursor(0, 0);
     lcd.print(command.substring(2).substring(0, 16));
@@ -436,12 +516,16 @@ void setup() {
 #endif
   safeOutputs();
   Serial.begin(9600);
+  Wire.begin();
+  Wire.setWireTimeout(3000UL, true);
   dht.begin();
   sensorGrano.begin();
   sensorGrano.setResolution(10);
   sensorGrano.setWaitForConversion(false);
   lcd.init();
   lcd.backlight();
+  lcdBacklightOn = true;
+  lcdCustomUntil = 0;
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print("SECADO SEGURO");
@@ -452,6 +536,7 @@ void setup() {
 
 void loop() {
   readSerialCommands();
+#if ENABLE_HEATER
   if (modoActual == MODE_CONTROL && telemetriaActiva && millis() - ultimoComandoControl > CONTROL_WATCHDOG_MS) {
     if (!watchdogDisparado) {
       watchdogDisparado = true;
@@ -459,6 +544,7 @@ void loop() {
       err("WATCHDOG_CONTROL");
     }
   }
+#endif
   finishSensorConversion();
   if (telemetriaActiva && !conversionPendiente && millis() - ultimoMuestreo >= SAMPLE_INTERVAL_MS) {
     ultimoMuestreo = millis();

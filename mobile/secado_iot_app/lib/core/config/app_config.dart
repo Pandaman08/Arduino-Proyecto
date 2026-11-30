@@ -14,7 +14,17 @@ abstract final class AppConfig {
   static const aclVerified = bool.fromEnvironment('MQTT_ACL_VERIFIED');
   static const physicalNodes = ['secador_01'];
   static const simulatedNodes = ['sim1', 'sim2', 'sim3', 'sim4'];
-  static const nodes = [...physicalNodes, ...simulatedNodes];
+  static const remoteNodes = [
+    'secador_02',
+    'secador_03',
+    'secador_04',
+    'secador_05',
+  ];
+  static const nodes = [
+    ...physicalNodes,
+    ...simulatedNodes,
+    ...remoteNodes,
+  ];
   static const historyLimit = 300;
   static const eventLimit = 200;
   static const staleAfter = Duration(seconds: 15);

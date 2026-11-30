@@ -182,7 +182,9 @@ def test_bridge_rejects_unauthorized_command_and_accepts_firmware_command():
     bridge._on_command("secado/nodo1/cmd", b"P", 1, False)
     bridge._on_command("secado/nodo1/cmd", b"MODO:CONTROL", 1, False)
     bridge._on_command("secado/nodo1/cmd", b"SP:30", 1, False)
-    assert serial.sent == ["P", "MODO:CONTROL", "SP:30"]
+    bridge._on_command("secado/nodo1/cmd", b"LCD:ON", 1, False)
+    bridge._on_command("secado/nodo1/cmd", b"LED:VERDE", 1, False)
+    assert serial.sent == ["P", "MODO:CONTROL", "SP:30", "LCD:ON", "LED:VERDE"]
     acknowledgements = [json.loads(item[1]) for item in mqtt.published]
     assert acknowledgements[0]["accepted"] is False
     assert acknowledgements[1]["accepted"] is True
@@ -409,3 +411,49 @@ def test_mqtt_response_published_in_callback_does_not_block_network_thread():
     assert waits == []
     client.publish('secado/secador_01/ack', '{}')
     assert waits == [True]
+
+
+def test_bridge_activates_telemetry_on_start_and_on_sistema_ready():
+    fake_serial = FakeSerial(["SISTEMA,READY,MONITOREO,ACTUADORES_OFF"])
+    fake_mqtt = FakeMqtt()
+    bridge = SerialMqttBridge(fake_serial, fake_mqtt, "secador_01")
+    bridge.serial_manager.connect = lambda: None
+    bridge.start(connect_serial=True)
+    assert "MODO:MONITOREO" in fake_serial.sent
+
+    fake_serial.sent.clear()
+    bridge.run_once()
+    assert "MODO:MONITOREO" in fake_serial.sent
+
+
+def test_bridge_includes_source_in_published_telemetry():
+    fake_serial = FakeSerial(["TEL,3,29.20,74.00,29.00,30.00,MONITOREO,NA,0"])
+    fake_mqtt = FakeMqtt()
+    bridge = SerialMqttBridge(fake_serial, fake_mqtt, "secador_01")
+    payload = bridge.run_once()
+    assert payload is not None
+    assert payload.source == "bridge"
+    assert payload.sequence == 3
+    assert payload.modo == "MONITOREO"
+    assert payload.simulado is False
+
+    published_dict = json.loads(fake_mqtt.published[0][1])
+    assert published_dict["source"] == "bridge"
+    assert published_dict["node_id"] == "secador_01"
+    assert published_dict["sequence"] == 3
+    assert published_dict["modo"] == "MONITOREO"
+
+
+def test_monitoring_processor_handles_tel_frames():
+    from src.services.monitoring import TelemetryProcessor
+    from types import SimpleNamespace
+    predictor = SimpleNamespace(
+        predict=lambda *args: 40.0,
+        get_drying_stage_info=lambda **kwargs: ("Fase 1", "Constante"),
+    )
+    processor = TelemetryProcessor(predictor)
+    result = processor.process("TEL,1,29.20,74.00,29.00,30.00,MONITOREO,NA,0", ideal_temperature=23.0)
+    assert result is not None
+    assert result.reading.temp_ambiente == 29.20
+    assert result.reading.humedad_ambiente == 74.00
+    assert result.reading.temp_grano == 29.00

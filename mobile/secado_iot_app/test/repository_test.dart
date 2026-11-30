@@ -34,7 +34,7 @@ void main() {
     await repo.connect();
     expect(repo.connected, true);
     expect(repo.controlEnabled, false);
-    expect(wire.topics.length, 15);
+    expect(wire.topics.length, 27);
     expect(wire.topics, contains('secado/secador_01/ack'));
     expect(wire.topics.any((t) => t.endsWith('/cmd')), false);
     await repo.disconnect();
@@ -67,6 +67,10 @@ void main() {
       'ESTADO',
       'PARAR',
       'MODO:CONTROL',
+      'LCD:ON',
+      'LCD:OFF',
+      'LED:VERDE',
+      'LED:OFF',
     ]) {
       expect(CommandPolicy.valid(c), true);
     }
@@ -328,5 +332,101 @@ void main() {
     await repo.connect();
     repo.activateControl(true);
     expect(repo.canSend('MODO:MONITOREO'), false);
+  });
+
+  test('E2E prueba física sequence=10 y filtrado sintético intercalado', () async {
+    await repo.connect();
+    final baseTime = DateTime.utc(2026, 11, 17, 3, 13, 49);
+    clock = baseTime;
+
+    // 1. Trama sintética sin secuencia ni modo (como el simulador externo observado en EMQX)
+    final syntheticRaw = jsonEncode({
+      'id': 'secador_01',
+      'ts': baseTime.toIso8601String(),
+      't_amb': 38.05,
+      'hum': 50.0,
+      't_grano': 37.83,
+      't_ideal': 38.0,
+      'led': 'V',
+      'ventilador_pwm': 0,
+    });
+    repo.receive(WireMessage('secado/secador_01/telemetria', syntheticRaw));
+    expect(repo.discarded, 1);
+    expect(repo.history, isEmpty);
+    expect(repo.reading, isNull);
+
+    // 2. Trama física real publicada por Python bridge (sequence=10)
+    final physicalSeq10 = jsonEncode({
+      'node_id': 'secador_01',
+      'id': 'secador_01',
+      'timestamp': baseTime.toIso8601String(),
+      'ts': baseTime.toIso8601String(),
+      'sequence': 10,
+      'seq': 10,
+      't_amb': 29.1,
+      'hum': 73.1,
+      't_grano': 29.0,
+      'simulado': false,
+      'version': '1.0',
+      'sp': 30.0,
+      'vent': 0,
+      'modo': 'MONITOREO',
+      'source': 'bridge',
+    });
+    repo.receive(WireMessage('secado/secador_01/telemetria', physicalSeq10));
+    expect(repo.discarded, 1); // No incrementa descartados
+    expect(repo.history.length, 1);
+    final r = repo.reading!;
+    expect(r.node, 'secador_01');
+    expect(r.sequence, 10);
+    expect(r.ambient, 29.1);
+    expect(r.humidity, 73.1);
+    expect(r.grain, 29.0);
+    expect(r.setpoint, 30.0);
+    expect(r.fan, 0);
+    expect(r.mode, 'MONITOREO');
+    expect(r.source, 'bridge');
+    expect(r.simulated, false);
+    expect(r.isPhysicalVerified, true);
+    expect(repo.fresh, true);
+    expect(repo.isNodePhysicalVerified('secador_01'), true);
+
+    // 3. Nueva trama sintética posterior: se descarta sin borrar ni corromper el historial físico
+    final synthetic2 = jsonEncode({
+      'id': 'secador_01',
+      'ts': baseTime.add(const Duration(seconds: 1)).toIso8601String(),
+      't_amb': 38.01,
+      'hum': 50.2,
+      't_grano': 37.9,
+      't_ideal': 38.0,
+      'led': 'V',
+      'ventilador_pwm': 0,
+    });
+    repo.receive(WireMessage('secado/secador_01/telemetria', synthetic2));
+    expect(repo.discarded, 2);
+    expect(repo.history.length, 1);
+    expect(repo.reading!.sequence, 10);
+    expect(repo.isNodePhysicalVerified('secador_01'), true);
+
+    // 4. Siguiente trama física real (sequence=11 en el mismo segundo con sequence incremental)
+    final physicalSeq11 = jsonEncode({
+      'node_id': 'secador_01',
+      'id': 'secador_01',
+      'timestamp': baseTime.toIso8601String(),
+      'sequence': 11,
+      't_amb': 29.2,
+      'hum': 73.0,
+      't_grano': 29.1,
+      'simulado': false,
+      'version': '1.0',
+      'sp': 30.0,
+      'vent': 0,
+      'modo': 'MONITOREO',
+      'source': 'bridge',
+    });
+    repo.receive(WireMessage('secado/secador_01/telemetria', physicalSeq11));
+    expect(repo.history.length, 2);
+    expect(repo.reading!.sequence, 11);
+    expect(repo.reading!.ambient, 29.2);
   });
 }

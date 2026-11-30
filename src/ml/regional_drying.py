@@ -1,60 +1,53 @@
 """
-Módulo de Agrometeorología y Machine Learning Regional de Perú para Secado.
-Calcula la temperatura ideal de secado en función de la región geográfica,
-humedad ambiental y precipitación, y clasifica el estado del lazo de control.
+Módulo de Control Térmico Agronómico y Evaluación de Histéresis.
+Gestiona la clasificación del lazo térmico cerrado y verifica los límites
+seguros del secado de café según normas agronómicas (SCA / Cenicafé).
 """
 
-from typing import Dict, Any, Tuple
+from typing import Tuple
 from ..config import (
-    PERU_REGIONS_DATA,
     DEFAULT_IDEAL_TEMP,
     TOLERANCIA_IDEAL_TEMP,
     UMBRAL_CERCA_TEMP,
-    CRITICAL_GRAIN_OVERHEAT_THRESHOLD
+    CRITICAL_GRAIN_OVERHEAT_THRESHOLD,
+    AGRONOMIC_MIN_SAFE_TEMP,
+    AGRONOMIC_MAX_SAFE_TEMP,
 )
 
 
-def predict_ideal_temperature(
-    region_name: str,
-    hum_ambiente: float,
-    temp_ambiente: float
+def get_agronomic_safety_range() -> Tuple[float, float]:
+    """Retorna el rango térmico agronómicamente seguro para masa de café (°C)."""
+    return (AGRONOMIC_MIN_SAFE_TEMP, AGRONOMIC_MAX_SAFE_TEMP)
+
+
+def calculate_optimal_setpoint(
+    temp_amb: float,
+    hum_amb: float,
+    is_prototype_scale: bool = True
 ) -> float:
     """
-    Predice la temperatura ideal de secado para café/cacao calibrada según
-    la región de Perú y las condiciones psicrométricas en tiempo real.
-    
-    Parámetros:
-        region_name: Nombre de la región cafetalera de Perú.
-        hum_ambiente: Humedad relativa actual del aire (%).
-        temp_ambiente: Temperatura ambiental del aire (°C).
-        
-    Retorna:
-        Temperatura ideal de secado redondeada a 1 decimal (°C),
-        acotada en el rango agronómicamente seguro [35.0, 43.0].
+    Calcula la consigna térmica óptima (Setpoint) según estándares SCA y psicrometría del aire:
+    - Escala Prototipo (aula/laboratorio): 23.0 °C base (rango seguro 20.0°C a 25.0°C).
+    - Escala Real (campo agroindustrial): 38.0 °C base (rango seguro 35.0°C a 40.0°C).
+    Ajuste psicrométrico: a mayor humedad ambiental (>75%), eleva moderadamente la meta (+1.0°C)
+    para favorecer la evaporación sin rebasar el límite biofísico de calidad.
     """
-    profile = PERU_REGIONS_DATA.get(region_name)
-    if profile is None:
-        base_temp = DEFAULT_IDEAL_TEMP
-        typical_hum = 70.0
+    base_temp = DEFAULT_IDEAL_TEMP if is_prototype_scale else 38.0
+    if hum_amb > 75.0:
+        ajuste = 1.0
+    elif hum_amb < 50.0:
+        ajuste = -1.0
     else:
-        base_temp = float(profile["temp_base_ideal"])
-        typical_hum = float(profile["humedad_tipica"])
+        ajuste = 0.0
 
-    # Factor de corrección psicrométrico por desviación de humedad relativa:
-    # A mayor humedad, se requiere elevar levemente la temperatura de consigna
-    # para incrementar el gradiente de presión de vapor de agua sin cocer el grano.
-    delta_hum = hum_ambiente - typical_hum
-    ajuste_hum = delta_hum * 0.06
+    max_limit = 25.0 if is_prototype_scale else AGRONOMIC_MAX_SAFE_TEMP
+    min_limit = 20.0 if is_prototype_scale else AGRONOMIC_MIN_SAFE_TEMP
+    return round(min(max(base_temp + ajuste, min_limit), max_limit), 1)
 
-    # Corrección ambiental moderada
-    ajuste_temp = (temp_ambiente - 25.0) * 0.04
 
-    temp_calculada = base_temp + ajuste_hum + ajuste_temp
-
-    # Acotamiento para escala prototipo (-15°C para demostración en vivo con temperatura ambiente):
-    # Permite validación visual inmediata en aula/laboratorio entre 20.0°C y 28.5°C
-    temp_ideal = max(20.0, min(28.5, temp_calculada))
-    return round(temp_ideal, 1)
+def is_grain_overheated(measured_temp: float) -> bool:
+    """Indica si la temperatura del grano supera el umbral crítico letal (45°C)."""
+    return measured_temp > CRITICAL_GRAIN_OVERHEAT_THRESHOLD
 
 
 def evaluate_thermal_state(

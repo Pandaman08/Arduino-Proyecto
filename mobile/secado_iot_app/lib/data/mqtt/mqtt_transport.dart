@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:mqtt_client/mqtt_client.dart';
-import 'package:mqtt_client/mqtt_server_client.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/security/credentials.dart';
+import 'platform_mqtt_client.dart';
 
 class WireMessage {
   final String topic, payload;
@@ -30,7 +30,7 @@ abstract interface class MqttTransport {
 class WssMqttTransport implements MqttTransport {
   @override
   final String clientId;
-  MqttServerClient? _client;
+  MqttClient? _client;
   StreamSubscription<dynamic>? _updates;
   final _messages = StreamController<WireMessage>.broadcast();
   final _connections = StreamController<bool>.broadcast();
@@ -58,13 +58,9 @@ class WssMqttTransport implements MqttTransport {
   @override
   Future<void> connect(Credentials credentials) async {
     await disconnect();
-    final client = MqttServerClient.withPort(_endpoint, clientId, _port,
-        maxConnectionAttempts: 1)
-      ..useWebSocket = true
-      ..websocketProtocols = ['mqtt']
+    final client = createPlatformMqttClient(_endpoint, clientId, _port)
       ..keepAlivePeriod = AppConfig.keepAlive > 0 ? AppConfig.keepAlive : 60
       ..connectTimeoutPeriod = 10000
-      ..connectionTimeout = 10000
       ..autoReconnect = false
       ..setProtocolV311()
       ..logging(on: false);
@@ -72,10 +68,15 @@ class WssMqttTransport implements MqttTransport {
     client.connectionMessage =
         MqttConnectMessage().withClientIdentifier(clientId).startClean();
     client.onDisconnected = () {
+      debugPrint('[MQTT-WSS] Desconectado del broker');
       if (!_connections.isClosed) _connections.add(false);
     };
     client.onSubscribed = (topic) {
+      debugPrint('[MQTT-SUBACK] SUBACK recibido exitosamente para: $topic');
       if (!_subscriptions.isClosed) _subscriptions.add(topic);
+    };
+    client.onSubscribeFail = (topic) {
+      debugPrint('[MQTT-SUB-FAIL] SUBACK rechazado o fallido para: $topic');
     };
     try {
       await client.connect(
@@ -83,7 +84,9 @@ class WssMqttTransport implements MqttTransport {
         credentials.password.isEmpty ? null : credentials.password,
       );
       if (client.connectionStatus?.state != MqttConnectionState.connected) {
-        throw StateError('Conexión o autenticación rechazada');
+        throw StateError(
+          'Conexión rechazada: estado ${client.connectionStatus?.state}, código ${client.connectionStatus?.returnCode}',
+        );
       }
       _updates = client.updates?.listen((batch) {
         for (final item in batch) {
@@ -91,12 +94,16 @@ class WssMqttTransport implements MqttTransport {
           if (message is MqttPublishMessage) {
             // Bound input before JSON decoding; malformed payloads are counted by repository.
             final bytes = message.payload.message;
+            final payloadStr = bytes.length > 16384
+                ? ''
+                : MqttPublishPayload.bytesToStringAsString(bytes);
+            debugPrint(
+              '[MQTT-WIRE-RX] Tópico: ${item.topic} | Bytes: ${bytes.length} | Retained: ${message.header?.retain ?? false}',
+            );
             _messages.add(
               WireMessage(
                 item.topic,
-                bytes.length > 16384
-                    ? ''
-                    : MqttPublishPayload.bytesToStringAsString(bytes),
+                payloadStr,
                 retained: message.header?.retain ?? false,
               ),
             );
@@ -112,7 +119,9 @@ class WssMqttTransport implements MqttTransport {
 
   @override
   void subscribe(String topic) {
+    debugPrint('[MQTT-SUB-REQ] Enviando solicitud de suscripción: $topic');
     if (_client?.subscribe(topic, MqttQos.atLeastOnce) == null) {
+      debugPrint('[MQTT-SUB-ERR] Suscripción inmediatamente rechazada por cliente: $topic');
       throw StateError('Suscripción rechazada');
     }
   }

@@ -16,17 +16,33 @@ class SecureCredentialStore implements CredentialStore {
   final FlutterSecureStorage _storage = const FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
+  Credentials _memoryFallback = const Credentials('', '');
+
   @override
-  Future<Credentials> read() async => Credentials(
-        await _storage.read(key: 'mqtt_user') ?? '',
-        await _storage.read(key: 'mqtt_password') ?? '',
-      );
-  @override
-  Future<void> save(Credentials credentials) async {
-    await _storage.write(key: 'mqtt_user', value: credentials.username);
-    await _storage.write(key: 'mqtt_password', value: credentials.password);
+  Future<Credentials> read() async {
+    try {
+      final user = await _storage.read(key: 'mqtt_user') ?? _memoryFallback.username;
+      final pass = await _storage.read(key: 'mqtt_password') ?? _memoryFallback.password;
+      return Credentials(user, pass);
+    } catch (_) {
+      return _memoryFallback;
+    }
   }
 
   @override
-  Future<void> clear() => _storage.deleteAll();
+  Future<void> save(Credentials credentials) async {
+    _memoryFallback = credentials;
+    try {
+      await _storage.write(key: 'mqtt_user', value: credentials.username);
+      await _storage.write(key: 'mqtt_password', value: credentials.password);
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> clear() async {
+    _memoryFallback = const Credentials('', '');
+    try {
+      await _storage.deleteAll();
+    } catch (_) {}
+  }
 }

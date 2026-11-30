@@ -29,6 +29,7 @@ class TelemetryPayload:
     vent: Optional[int] = None
     modo: Optional[str] = None
     protocol_version: str = PROTOCOL_VERSION
+    source: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -46,7 +47,7 @@ class TelemetryPayload:
             "simulado": self.simulado,
             "version": self.protocol_version,
         }
-        for key, value in (("sp", self.sp), ("foco", self.foco), ("vent", self.vent), ("modo", self.modo)):
+        for key, value in (("sp", self.sp), ("foco", self.foco), ("vent", self.vent), ("modo", self.modo), ("source", self.source)):
             if value is not None:
                 payload[key] = value
         if self.sp is not None:
@@ -128,4 +129,5 @@ def parse_telemetry_payload(payload: str | bytes | dict[str, Any]) -> TelemetryP
         vent=int(payload.get("vent", payload.get("ventilador_pwm"))) if payload.get("vent", payload.get("ventilador_pwm")) is not None else None,
         modo=str(payload["modo"]) if payload.get("modo") is not None else None,
         protocol_version=str(payload.get("version", payload.get("protocol_version", PROTOCOL_VERSION))),
+        source=str(payload["source"]) if payload.get("source") is not None else None,
     )

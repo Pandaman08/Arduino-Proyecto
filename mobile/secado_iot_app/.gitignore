@@ -6,3 +6,12 @@ build/
 coverage/
 *.iml
 .idea/
+
+# Android build and local environment files
+android/.gradle/
+android/local.properties
+android/**/gradle-wrapper.jar
+*.apk
+*.aab
+*.keystore
+*.jks

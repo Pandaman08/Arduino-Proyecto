@@ -82,7 +82,7 @@ def _power_factor(row: dict[str, Any]) -> Optional[float]:
     return max(fan_factor, heater_factor)
 
 
-def calculate_experiment_indicators(experiment: Any, measurements: Iterable[Any], target_tolerance_c: float = 0.8) -> dict[str, Any]:
+def calculate_experiment_indicators(experiment: Any, measurements: Iterable[Any], target_tolerance_c: float = 0.15) -> dict[str, Any]:
     """Calcula indicadores; los valores imposibles quedan como ``None``."""
     rows = _rows(measurements)
     missing: list[str] = []

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Tuple
 
-from ..hardware.serial_manager import TelemetryReading, parse_telemetry_line
+from ..hardware.serial_manager import TelemetryReading, parse_telemetry_line, parse_telemetry_frame
 from ..ml.model_manager import DryingPredictor
 from ..ml.regional_drying import evaluate_thermal_state
 
@@ -32,12 +32,17 @@ class TelemetryProcessor:
         self.predictor = predictor
 
     def process(self, raw_line: str, ideal_temperature: float) -> TelemetryResult | None:
-        """Procesa una trama CSV; ignora mensajes de protocolo no telemétricos."""
+        """Procesa una trama CSV o TEL; ignora mensajes de protocolo no telemétricos."""
         line = raw_line.strip()
-        if not line or line.startswith("ACK") or line.startswith("SISTEMA"):
+        if not line or line.startswith("ACK") or line.startswith("ERR") or line.startswith("SISTEMA") or line.startswith("ESTADO"):
             return None
 
-        reading = parse_telemetry_line(line)
+        if line.upper().startswith("TEL,"):
+            frame = parse_telemetry_frame(line)
+            reading = frame.reading if frame else None
+        else:
+            reading = parse_telemetry_line(line)
+
         if reading is None:
             return None
 

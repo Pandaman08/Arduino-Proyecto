@@ -40,7 +40,11 @@ class BridgeStatus:
 class SerialMqttBridge:
     """Servicio sin dependencia de Streamlit; solo persiste si recibe un experimento explícito."""
 
-    ALLOWED_COMMANDS = {"V", "A", "R", "1", "2", "0", "I", "P", "PARAR", "ESTADO"}
+    ALLOWED_COMMANDS = {
+        "V", "A", "R", "1", "2", "0", "I", "P", "PARAR", "ESTADO",
+        "LCD:ON", "LCD:OFF",
+        "LED:VERDE", "LED:AMARILLO", "LED:ROJO", "LED:OFF",
+    }
 
     def __init__(
         self,
@@ -67,11 +71,21 @@ class SerialMqttBridge:
         self._requests = {}
         self._command_lock = RLock()
 
+    def _activate_telemetry(self) -> None:
+        """Envía MODO:MONITOREO al Arduino Nano para activar la transmisión de tramas TEL."""
+        if hasattr(self.serial_manager, "is_open") and self.serial_manager.is_open():
+            logger.info("Activando telemetría física en Arduino Nano [%s]: enviando MODO:MONITOREO", self.node_id)
+            try:
+                self.serial_manager.send_command("MODO:MONITOREO")
+            except Exception as error:
+                logger.warning("No fue posible enviar comando de inicialización MODO:MONITOREO: %s", error)
+
     def start(self, connect_serial: bool = True, wait_timeout: float = 8.0) -> BridgeStatus:
         if self.simulated:
             raise ValueError("El puente físico no puede marcarse como simulado; use VirtualNodePublisher")
         if connect_serial:
             self.serial_manager.connect()
+            self._activate_telemetry()
         self.mqtt_client.subscribe(self.topics.command, self._on_command, qos=1)
         self.mqtt_client.start(wait_timeout=wait_timeout)
         self.publish_state("online")
@@ -98,15 +112,20 @@ class SerialMqttBridge:
         if not raw_line:
             return None
         if raw_line.startswith("ACK"):
+            logger.info("Serial ACK [%s]: %s", self.node_id, raw_line)
             self._publish_serial_ack(raw_line)
             return None
         if raw_line.startswith("ERR"):
+            logger.warning("Serial ERR [%s]: %s", self.node_id, raw_line)
             self._publish_serial_ack(raw_line, accepted=False)
             return None
         if raw_line.startswith("SISTEMA"):
+            logger.info("Arduino %s listo (%s). Activando telemetría MODO:MONITOREO...", self.node_id, raw_line)
             self.publish_state("ready")
+            self._activate_telemetry()
             return None
         if raw_line.startswith("ESTADO"):
+            logger.info("Arduino ESTADO [%s]: %s", self.node_id, raw_line)
             self.publish_state(raw_line)
             return None
         frame = parse_telemetry_frame(raw_line)
@@ -120,9 +139,16 @@ class SerialMqttBridge:
             self.node_id, self.sequence, frame.reading, simulado=False,
             sp=frame.setpoint, foco=frame.heater_state,
             vent=frame.fan_pwm, modo=frame.mode,
+            source="bridge",
         )
         # Primero se conserva localmente: una caída de Internet no debe perder la medición.
         self._persist(payload)
+        logger.info(
+            "Serial RX [%s] seq=%d | T_amb=%.2f°C, Hum=%.2f%%, T_grano=%.2f°C | sp=%s, modo=%s, vent=%s",
+            self.node_id, self.sequence, frame.reading.temp_ambiente,
+            frame.reading.humedad_ambiente, frame.reading.temp_grano,
+            frame.setpoint, frame.mode, frame.fan_pwm
+        )
         self.mqtt_client.publish(self.topics.telemetry, payload.to_json(), qos=1)
         return payload
 
@@ -135,6 +161,7 @@ class SerialMqttBridge:
                     self.mqtt_client.start()
                 if not self.serial_manager.is_open():
                     self.serial_manager.connect()
+                    self._activate_telemetry()
                 self.run_once()
             except (serial.SerialException, OSError, MqttConnectionError) as error:
                 self.last_error = str(error)

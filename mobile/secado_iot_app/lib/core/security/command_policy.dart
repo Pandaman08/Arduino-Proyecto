@@ -2,9 +2,24 @@ import '../config/app_config.dart';
 import '../../data/models/telemetry.dart';
 
 abstract final class CommandPolicy {
+  static const _fixedCommands = {
+    'MODO:MONITOREO',
+    'MODO:CONTROL',
+    'PARAR',
+    'ESTADO',
+    'LCD:ON',
+    'LCD:OFF',
+    'LED:VERDE',
+    'LED:AMARILLO',
+    'LED:ROJO',
+    'LED:OFF',
+    'V',
+    'A',
+    'R',
+  };
+
   static bool valid(String command) {
-    if (['MODO:MONITOREO', 'MODO:CONTROL', 'PARAR', 'ESTADO']
-        .contains(command)) {
+    if (_fixedCommands.contains(command)) {
       return true;
     }
     if (RegExp(r'^SP:\d{1,2}(\.\d)?$').hasMatch(command)) {
@@ -44,8 +59,21 @@ abstract final class CommandPolicy {
     if (command.startsWith('MODO:') && deviceResponsive) {
       return true;
     }
-    return fresh &&
-        reading != null &&
-        (!command.startsWith('VENT:') || reading.mode == 'MONITOREO');
+    // Actuadores manuales (VENT, LED) solo en modo MONITOREO y sin alarma térmica
+    final isActuatorOverride = command.startsWith('VENT:') ||
+        command.startsWith('LED:') ||
+        ['V', 'A', 'R'].contains(command);
+
+    if (isActuatorOverride) {
+      if (reading == null || reading.mode != 'MONITOREO') {
+        return false;
+      }
+      // Si la temperatura de grano supera 45°C, la alarma crítica de hardware manda
+      if (reading.grain >= 45.0) {
+        return false;
+      }
+    }
+
+    return fresh && reading != null;
   }
 }

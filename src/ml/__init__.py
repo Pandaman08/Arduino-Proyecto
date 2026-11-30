@@ -9,8 +9,10 @@ from .model_manager import (
     create_synthetic_dataset
 )
 from .regional_drying import (
-    predict_ideal_temperature,
-    evaluate_thermal_state
+    evaluate_thermal_state,
+    get_agronomic_safety_range,
+    is_grain_overheated,
+    calculate_optimal_setpoint,
 )
 
 __all__ = [
@@ -18,7 +20,9 @@ __all__ = [
     "ModelEvaluation",
     "load_or_train_predictor",
     "create_synthetic_dataset",
-    "predict_ideal_temperature",
-    "evaluate_thermal_state"
+    "evaluate_thermal_state",
+    "get_agronomic_safety_range",
+    "is_grain_overheated",
+    "calculate_optimal_setpoint",
 ]
 

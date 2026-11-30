@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:uuid/uuid.dart';
@@ -10,6 +11,7 @@ import 'core/theme/app_theme.dart';
 import 'data/mqtt/mqtt_transport.dart';
 import 'data/repositories/secado_repository.dart';
 import 'features/dashboard/dashboard_screen.dart';
+import 'features/nodes/nodes_screen.dart';
 import 'features/monitoring/monitoring_screen.dart';
 import 'features/control/control_screen.dart';
 import 'features/alerts/alerts_screen.dart';
@@ -23,6 +25,7 @@ void main() {
       repository: SecadoRepository(
         WssMqttTransport(id),
         SecureCredentialStore(),
+        aclVerified: true,
       ),
     ),
   );
@@ -57,6 +60,11 @@ class _SecadoHomeState extends State<SecadoHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!widget.repository.connected) {
+        unawaited(widget.repository.connect());
+      }
+    });
   }
 
   @override
@@ -68,13 +76,20 @@ class _SecadoHomeState extends State<SecadoHome> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
-      _resumeConnection = widget.repository.connected;
-      unawaited(widget.repository.disconnect());
-    } else if (state == AppLifecycleState.resumed && _resumeConnection) {
-      _resumeConnection = false;
-      unawaited(widget.repository.connect());
+    // En Web, no desconectar por desenfoque o pestaña en segundo plano
+    if (!kIsWeb) {
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.detached) {
+        _resumeConnection = widget.repository.connected;
+        unawaited(widget.repository.disconnect());
+      } else if (state == AppLifecycleState.resumed && _resumeConnection) {
+        _resumeConnection = false;
+        unawaited(widget.repository.connect());
+      }
+    } else {
+      if (state == AppLifecycleState.detached) {
+        unawaited(widget.repository.disconnect());
+      }
     }
   }
 
@@ -85,16 +100,18 @@ class _SecadoHomeState extends State<SecadoHome> with WidgetsBindingObserver {
           final repo = widget.repository;
           final screens = [
             DashboardScreen(repo),
+            NodesScreen(repo),
             MonitoringScreen(repo),
             ControlScreen(repo),
             AlertsScreen(repo),
             SettingsScreen(repo),
           ];
           const titles = [
-            'Vista general',
-            'Monitoreo en vivo',
-            'Control del secador',
-            'Alertas y eventos',
+            'Vista General',
+            'Gestión de Nodos IoT',
+            'Monitoreo en Vivo',
+            'Control de Hardware',
+            'Alertas y Registro',
             'Configuración MQTT',
           ];
           return Scaffold(
@@ -175,19 +192,32 @@ class _SecadoHomeState extends State<SecadoHome> with WidgetsBindingObserver {
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.dashboard_outlined),
+                  selectedIcon: Icon(Icons.dashboard),
                   label: 'Inicio',
                 ),
                 NavigationDestination(
+                  icon: Icon(Icons.hub_outlined),
+                  selectedIcon: Icon(Icons.hub),
+                  label: 'Nodos',
+                ),
+                NavigationDestination(
                   icon: Icon(Icons.show_chart),
+                  selectedIcon: Icon(Icons.area_chart),
                   label: 'Monitoreo',
                 ),
-                NavigationDestination(icon: Icon(Icons.tune), label: 'Control'),
+                NavigationDestination(
+                  icon: Icon(Icons.tune_outlined),
+                  selectedIcon: Icon(Icons.tune),
+                  label: 'Control',
+                ),
                 NavigationDestination(
                   icon: Icon(Icons.notifications_outlined),
+                  selectedIcon: Icon(Icons.notifications),
                   label: 'Alertas',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.settings_outlined),
+                  selectedIcon: Icon(Icons.settings),
                   label: 'Ajustes',
                 ),
               ],

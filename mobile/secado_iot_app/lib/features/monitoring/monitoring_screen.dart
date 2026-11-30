@@ -1,200 +1,350 @@
 import 'package:flutter/material.dart';
 
-import '../../data/models/telemetry.dart';
+import '../../core/config/app_config.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/repositories/secado_repository.dart';
 import '../../shared/widgets.dart';
-import '../../core/theme/app_theme.dart';
 
 class MonitoringScreen extends StatelessWidget {
   final SecadoRepository repo;
   const MonitoringScreen(this.repo, {super.key});
+
   @override
   Widget build(BuildContext context) {
     final rows = repo.history;
+    final isPhysical = AppConfig.physicalNodes.contains(repo.node);
+    final isVerifiedPhysical = repo.isNodePhysicalVerified(repo.node);
+
+    // Detección de saltos o reinicios de secuencia
+    String? sequenceAnomaly;
+    if (rows.length >= 2) {
+      for (var i = 1; i < rows.length; i++) {
+        final prevSeq = rows[i - 1].sequence;
+        final currSeq = rows[i].sequence;
+        if (prevSeq != null && currSeq != null) {
+          if (currSeq < prevSeq) {
+            sequenceAnomaly =
+                'Reinicio de secuencia detectado (#$prevSeq -> #$currSeq): posible reinicio del microcontrolador.';
+          } else if (currSeq > prevSeq + 1) {
+            sequenceAnomaly =
+                'Salto de secuencia detectado (#$prevSeq -> #$currSeq): se perdieron ${currSeq - prevSeq - 1} muestras seriales.';
+          }
+        }
+      }
+    }
+
     final interval = rows.length < 2
         ? null
         : rows.last.timestamp
                 .difference(rows[rows.length - 2].timestamp)
                 .inMilliseconds /
             1000;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Notice(
-          'Historial de esta sesión · hasta 300 lecturas por nodo. Los cortes mayores de 15 s se muestran como discontinuidades.',
+        // Barra superior con selector de nodo y filtro estricto
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          margin: const EdgeInsets.only(bottom: 16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE4E4D9)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.filter_list, color: AppTheme.forest),
+              const SizedBox(width: 10),
+              const Text(
+                'Filtrar por Nodo:',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: repo.node,
+                    isExpanded: true,
+                    items: AppConfig.nodes.map((n) {
+                      final isPhys = AppConfig.physicalNodes.contains(n);
+                      final isRem = AppConfig.remoteNodes.contains(n);
+                      final prefix = isPhys
+                          ? '🟢 '
+                          : isRem
+                              ? '☁️ '
+                              : '🧪 ';
+                      return DropdownMenuItem(
+                        value: n,
+                        child: Text('$prefix$n (${repo.historyOf(n).length} pts)'),
+                      );
+                    }).toList(),
+                    onChanged: (n) {
+                      if (n != null) repo.selectNode(n);
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Limpiar historial de este nodo',
+                icon: const Icon(Icons.delete_sweep_outlined, color: Colors.grey),
+                onPressed: rows.isEmpty ? null : () => repo.clearHistory(repo.node),
+              ),
+            ],
+          ),
         ),
+
+        // Badge de verificación del nodo seleccionado
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          margin: const EdgeInsets.only(bottom: 16),
+          decoration: BoxDecoration(
+            color: isVerifiedPhysical
+                ? const Color(0xFFE8F5E9)
+                : isPhysical
+                    ? const Color(0xFFFFF8E1)
+                    : const Color(0xFFEDE7F6),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isVerifiedPhysical
+                  ? Colors.green.shade300
+                  : isPhysical
+                      ? Colors.orange.shade300
+                      : Colors.purple.shade200,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isVerifiedPhysical
+                    ? Icons.verified
+                    : isPhysical
+                        ? Icons.info_outline
+                        : Icons.cloud_done_outlined,
+                size: 18,
+                color: isVerifiedPhysical
+                    ? Colors.green.shade800
+                    : isPhysical
+                        ? Colors.orange.shade900
+                        : Colors.purple.shade800,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isVerifiedPhysical
+                      ? 'Nodo Físico Verificado (${repo.node}): Telemetría auténtica recibida de COM4.'
+                      : isPhysical
+                          ? 'Nodo Físico (${repo.node}): Sin telemetría física reciente del puente.'
+                          : 'Nodo Remoto / Sintético (${repo.node}): Telemetría aislada sin interferencia.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isVerifiedPhysical
+                        ? Colors.green.shade900
+                        : isPhysical
+                            ? Colors.orange.shade900
+                            : Colors.purple.shade900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // Alerta de discontinuidad / anomalía de secuencia
+        if (sequenceAnomaly != null)
+          Notice(sequenceAnomaly, warning: true),
+
         if (!repo.connected)
           const Notice(
-            'MQTT desconectado. Las gráficas muestran únicamente lecturas recibidas anteriormente.',
+            'MQTT desconectado. Las gráficas muestran las muestras históricas en memoria.',
             warning: true,
           ),
+
         if (rows.isEmpty)
           const Panel(
             title: 'Esperando telemetría',
-            child: Text('Sin datos para graficar.'),
-          ),
-        if (rows.isNotEmpty) ...[
-          Panel(
-            title: 'Temperatura ambiental · °C',
-            child: TimeChart(
-              rows: rows,
-              values: [(t) => t.ambient],
-              colors: const [AppTheme.coffee],
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: Column(
+                  children: [
+                    Icon(Icons.show_chart, size: 48, color: Colors.black26),
+                    SizedBox(height: 12),
+                    Text(
+                      'Sin datos para graficar en este nodo.',
+                      style: TextStyle(color: Colors.black54),
+                    ),
+                    Text(
+                      'Inicia el puente Python o espera tramas MQTT.',
+                      style: TextStyle(color: Colors.black38, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
+
+        if (rows.isNotEmpty) ...[
+          // GRÁFICA 1: TEMPERATURAS (GRANO VS AMBIENTE VS SETPOINT)
           Panel(
-            title: 'Grano y consigna · °C',
+            title: 'Temperaturas (°C) · Grano, Ambiente y Consigna',
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TimeChart(
                   rows: rows,
-                  values: [(t) => t.grain, (t) => t.setpoint],
-                  colors: const [AppTheme.forest, Colors.orange],
+                  values: [
+                    (t) => t.grain,
+                    (t) => t.ambient,
+                    (t) => t.setpoint,
+                  ],
+                  colors: const [
+                    Color(0xFFD32F2F), // Grano (Rojo intenso)
+                    Color(0xFF1976D2), // Ambiente (Azul)
+                    Color(0xFFFFA000), // Consigna (Ámbar)
+                  ],
+                  labels: const ['T. Grano', 'T. Ambiente', 'Consigna'],
+                  unit: '°C',
                 ),
+                const SizedBox(height: 10),
                 const Wrap(
-                  spacing: 20,
+                  spacing: 16,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
                   children: [
-                    Text('● Grano', style: TextStyle(color: AppTheme.forest)),
-                    Text('● Consigna', style: TextStyle(color: Colors.orange)),
+                    ChartLegend(color: Color(0xFFD32F2F), label: 'T. Grano (DS18B20)'),
+                    ChartLegend(color: Color(0xFF1976D2), label: 'T. Ambiente (DHT)'),
+                    ChartLegend(color: Color(0xFFFFA000), label: 'Consigna (Setpoint)'),
                   ],
                 ),
               ],
             ),
           ),
+
+          // GRÁFICA 2: HUMEDAD RELATIVA (%)
           Panel(
-            title: 'Humedad relativa · %',
-            child: TimeChart(
-              rows: rows,
-              values: [(t) => t.humidity],
-              colors: const [Colors.blueGrey],
+            title: 'Humedad Relativa (%) · Sensor DHT',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TimeChart(
+                  rows: rows,
+                  values: [(t) => t.humidity],
+                  colors: const [Color(0xFF00796B)], // Teal
+                  labels: const ['Humedad'],
+                  unit: '%',
+                ),
+                const SizedBox(height: 8),
+                const Center(
+                  child: ChartLegend(color: Color(0xFF00796B), label: 'Humedad Relativa (%)'),
+                ),
+              ],
+            ),
+          ),
+
+          // TABLA CON LAS ÚLTIMAS 10 LECTURAS REALES
+          Panel(
+            title: 'Últimas 10 Lecturas Registradas (${repo.node})',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Datos ordenados del más reciente al más antiguo. Actualización automática en tiempo real.',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+                const SizedBox(height: 12),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    columnSpacing: 18,
+                    headingRowHeight: 38,
+                    dataRowMinHeight: 36,
+                    dataRowMaxHeight: 38,
+                    headingTextStyle: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      color: AppTheme.coffee,
+                    ),
+                    columns: const [
+                      DataColumn(label: Text('Hora Local')),
+                      DataColumn(label: Text('Sec.')),
+                      DataColumn(label: Text('T. Grano')),
+                      DataColumn(label: Text('T. Amb.')),
+                      DataColumn(label: Text('Humedad')),
+                      DataColumn(label: Text('Consigna')),
+                      DataColumn(label: Text('Modo')),
+                      DataColumn(label: Text('Vent. PWM')),
+                    ],
+                    rows: rows.reversed.take(10).map((t) {
+                      final isCrit = t.grain >= 45.0;
+                      return DataRow(
+                        color: WidgetStateProperty.resolveWith(
+                          (states) => isCrit ? const Color(0xFFFFEBEE) : null,
+                        ),
+                        cells: [
+                          DataCell(Text(
+                            localTime(t.timestamp).split(' ').last,
+                            style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                          )),
+                          DataCell(Text(
+                            t.sequence != null ? '#${t.sequence}' : '—',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          )),
+                          DataCell(Text(
+                            '${t.grain.toStringAsFixed(2)} °C',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: isCrit ? Colors.red.shade900 : Colors.red.shade700,
+                            ),
+                          )),
+                          DataCell(Text(
+                            '${t.ambient.toStringAsFixed(2)} °C',
+                            style: TextStyle(fontSize: 12, color: Colors.blue.shade800),
+                          )),
+                          DataCell(Text(
+                            '${t.humidity.toStringAsFixed(1)} %',
+                            style: TextStyle(fontSize: 12, color: Colors.teal.shade800),
+                          )),
+                          DataCell(Text(
+                            t.setpoint != null ? '${t.setpoint!.toStringAsFixed(1)} °C' : '—',
+                            style: const TextStyle(fontSize: 12),
+                          )),
+                          DataCell(Text(
+                            t.mode ?? '—',
+                            style: const TextStyle(fontSize: 12),
+                          )),
+                          DataCell(Text(
+                            t.fan != null ? '${t.fan} PWM' : '—',
+                            style: const TextStyle(fontSize: 12),
+                          )),
+                        ],
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
+
+        // Panel de estadísticas de ventana
         Panel(
-          title: 'Ventana de observación',
+          title: 'Resumen de Telemetría en Memoria',
           child: Column(
             children: [
-              detailRow('Lecturas en memoria', rows.length),
-              detailRow('Último intervalo', display(interval, ' s')),
-              detailRow('Desde', localTime(rows.firstOrNull?.timestamp)),
-              detailRow('Hasta', localTime(rows.lastOrNull?.timestamp)),
-              detailRow(
-                'Actividad',
-                repo.fresh ? 'Reciente' : 'Sin datos recientes',
-              ),
+              detailRow('Nodo activo en pantalla', repo.node),
+              detailRow('Total de muestras en memoria', '${rows.length} lecturas'),
+              detailRow('Intervalo entre muestras', display(interval, ' s')),
+              detailRow('Primera lectura', localTime(rows.firstOrNull?.timestamp)),
+              detailRow('Última lectura', localTime(rows.lastOrNull?.timestamp)),
+              detailRow('Estado de actividad', repo.fresh ? 'Activo en tiempo real' : 'Sin datos recientes'),
             ],
           ),
         ),
       ],
     );
   }
-}
-
-class TimeChart extends StatelessWidget {
-  final List<Telemetry> rows;
-  final List<double? Function(Telemetry)> values;
-  final List<Color> colors;
-  const TimeChart({
-    super.key,
-    required this.rows,
-    required this.values,
-    required this.colors,
-  });
-  @override
-  Widget build(BuildContext context) {
-    final all = rows
-        .expand((r) => values.map((v) => v(r)))
-        .whereType<double>()
-        .toList();
-    if (all.isEmpty) return const Text('Sin valores disponibles');
-    final low = all.reduce((a, b) => a < b ? a : b).floorToDouble() - 1;
-    final high = all.reduce((a, b) => a > b ? a : b).ceilToDouble() + 1;
-    return Column(
-      children: [
-        Row(
-          children: [
-            Text(high.toStringAsFixed(0)),
-            const Spacer(),
-            const Text('Escala temporal real'),
-          ],
-        ),
-        SizedBox(
-          height: 150,
-          width: double.infinity,
-          child: CustomPaint(
-            painter: _TimePainter(rows, values, colors, low, high),
-          ),
-        ),
-        Row(
-          children: [
-            Text(low.toStringAsFixed(0)),
-            const Spacer(),
-            Text('${rows.length} lecturas'),
-          ],
-        ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(localTime(rows.first.timestamp).split(' ').last),
-            Text(localTime(rows.last.timestamp).split(' ').last),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _TimePainter extends CustomPainter {
-  final List<Telemetry> rows;
-  final List<double? Function(Telemetry)> values;
-  final List<Color> colors;
-  final double low, high;
-  _TimePainter(this.rows, this.values, this.colors, this.low, this.high);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final grid = Paint()
-      ..color = const Color(0xFFE1E5DD)
-      ..strokeWidth = 1;
-    for (var i = 0; i < 4; i++) {
-      final y = size.height * i / 3;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-    final start = rows.first.timestamp.millisecondsSinceEpoch;
-    final span = (rows.last.timestamp.millisecondsSinceEpoch - start).clamp(
-      1,
-      1 << 62,
-    );
-    for (var series = 0; series < values.length; series++) {
-      final paint = Paint()
-        ..color = colors[series]
-        ..strokeWidth = 2.5
-        ..style = PaintingStyle.stroke;
-      Offset? previous;
-      Telemetry? last;
-      for (final row in rows) {
-        final value = values[series](row);
-        if (value == null) {
-          previous = null;
-          last = null;
-          continue;
-        }
-        final point = Offset(
-          (row.timestamp.millisecondsSinceEpoch - start) / span * size.width,
-          size.height * (1 - (value - low) / (high - low)),
-        );
-        if (previous != null &&
-            last != null &&
-            row.timestamp.difference(last.timestamp) <=
-                const Duration(seconds: 15)) {
-          canvas.drawLine(previous, point, paint);
-        }
-        canvas.drawCircle(point, 2, Paint()..color = colors[series]);
-        previous = point;
-        last = row;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _TimePainter oldDelegate) => true;
 }
