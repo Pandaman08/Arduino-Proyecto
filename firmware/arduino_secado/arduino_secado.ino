@@ -18,7 +18,11 @@
 #include <LiquidCrystal_I2C.h>
 
 #define DHT_SENSOR_TYPE DHT22
-#define ENABLE_HEATER 0
+#define ENABLE_HEATER 1
+
+// Logica de rele Active LOW: LOW enciende el rele/foco, HIGH lo apaga
+const uint8_t RELE_ENCENDIDO = LOW;
+const uint8_t RELE_APAGADO = HIGH;
 
 const uint8_t PIN_DHT = 2;
 const uint8_t PIN_ONEWIRE = 3;
@@ -26,7 +30,7 @@ const uint8_t PIN_LED_VERDE = 4;
 const uint8_t PIN_LED_ROJO = 5;
 const uint8_t PIN_LED_AMARILLO = 6;
 const uint8_t PIN_VENTILADOR = 9;
-const uint8_t PIN_FOCO_RELE = 8;  // Reservado; no activo mientras ENABLE_HEATER=0.
+const uint8_t PIN_FOCO_RELE = 8;  // Pin D8: Control rele foco/calefactor
 
 const unsigned long SAMPLE_INTERVAL_MS = 2000UL;
 const unsigned long DS_CONVERSION_MS = 350UL;
@@ -88,7 +92,7 @@ void setHeater(bool enabled) {
   unsigned long now = millis();
   if (enabled != calefactorActivo && (now - ultimoCambioCalefactor >= HEATER_MIN_SWITCH_MS || ultimoCambioCalefactor == 0)) {
     calefactorActivo = enabled;
-    digitalWrite(PIN_FOCO_RELE, enabled ? HIGH : LOW);
+    digitalWrite(PIN_FOCO_RELE, enabled ? RELE_ENCENDIDO : RELE_APAGADO);
     ultimoCambioCalefactor = now;
   }
 #else
@@ -103,14 +107,24 @@ void setFan(uint8_t pwm) {
 }
 
 void safeOutputs() {
+#if ENABLE_HEATER
+  calefactorActivo = false;
+  digitalWrite(PIN_FOCO_RELE, RELE_APAGADO);
+#else
   setHeater(false);
+#endif
   setFan(0);
   ledManual = false;
   setLeds(false, false, false);
 }
 
 void alarmOutputs() {
+#if ENABLE_HEATER
+  calefactorActivo = false;
+  digitalWrite(PIN_FOCO_RELE, RELE_APAGADO);
+#else
   setHeater(false);
+#endif
   setFan(255);
   ledManual = false;
   setLeds(false, false, true);
@@ -284,6 +298,9 @@ void finishSensorConversion() {
     tempGrano = grain;
   }
   sensorValido = true;
+  if (modoActual == MODE_CONTROL) {
+    refreshControlWatchdog();
+  }
   applyControl();
   showLcd();
   emitTelemetry();
@@ -512,6 +529,8 @@ void setup() {
   pinMode(PIN_LED_ROJO, OUTPUT);
   pinMode(PIN_VENTILADOR, OUTPUT);
 #if ENABLE_HEATER
+  // Active LOW: fijar nivel HIGH antes de OUTPUT para evitar que el rele parpadee al encender
+  digitalWrite(PIN_FOCO_RELE, RELE_APAGADO);
   pinMode(PIN_FOCO_RELE, OUTPUT);
 #endif
   safeOutputs();
