@@ -1,0 +1,8 @@
+Variable,MDI_Importancia,MDI_Pct,Metodo
+Metodo_Secado_Oven,0.3652,36.52,MDI (Impureza)
+Metodo_Secado_MW with Mixing,0.001,0.1,MDI (Impureza)
+Metodo_Secado_MW without Mixing,0.0094,0.94,MDI (Impureza)
+Temp_Grano,0.6244,62.44,MDI (Impureza)
+Metodo_Secado (Agrupado),0.3756,37.56,MDI Agrupado
+Permutación: Metodo_Secado,1.3569,0.0661,"Permutación (n_repeats=30, seed=42, R² drop)"
+Permutación: Temp_Grano,1.0974,0.0354,"Permutación (n_repeats=30, seed=42, R² drop)"

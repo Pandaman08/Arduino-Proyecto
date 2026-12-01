@@ -1,0 +1,17 @@
+sequenceDiagram
+    autonumber
+    participant CLI as Cliente (Flutter / Streamlit)
+    participant EMQX as Broker EMQX (WSS :443)
+    participant BR as SerialMqttBridge (Gateway)
+    participant ARD as Arduino Nano (Firmware 1.1)
+
+    CLI->>EMQX: Publish secado/{node_id}/cmd (QoS 1, retain=false)\n{"command":"MODO:CONTROL","request_id":"uuid"}
+    EMQX->>BR: Entrega cmd (verifica tamaño<=1024B, no-retain, whitelist)
+    BR-->>EMQX: Publish secado/{node_id}/ack\n{"source":"bridge","phase":"forwarded","request_id":"uuid"}
+    BR->>ARD: Serial TX: REQ,<wire_id_32chars>,MODO:CONTROL
+    ARD->>ARD: processSerialCommand() -> setMode(MODE_CONTROL)
+    ARD-->>BR: Serial RX: ACK:MODO_CONTROL_APLICADO|request_id=<wire_id>
+    BR->>BR: Resuelve correlación (TTL 30s, caché max 256)
+    BR-->>EMQX: Publish secado/{node_id}/ack\n{"source":"firmware","correlated":true,"phase":"applied","request_id":"uuid"}
+    EMQX-->>CLI: Entrega confirmación correlacionada (timeout 12s móvil / 15s web)
+

@@ -1,0 +1,38 @@
+flowchart LR
+    subgraph EDGE_NODE["1. Nodo Físico (Edge Embebido - Sin Internet)"]
+        SENS["Sensores\nDHT22 (D2: T_amb, HR)\nDS18B20 (D3: T_grano)"]
+        MCU["Arduino Nano (ATmega328P)\nLazo térmico (histéresis 0,15 °C)\nAlarma crítica >= 45,0 °C"]
+        ACT["Actuadores y Salidas Locales\nVentilador PWM (D9)\nLCD 1602 I2C (A4/A5)\n3 LEDs (D4-D6)\nRelé D8 (ENABLE_HEATER=0)"]
+        SENS --> MCU --> ACT
+    end
+
+    subgraph EDGE_GW["2. Gateway Local (Edge Computing - PC)"]
+        LOCK["SerialPortLease\n(Bloqueo exclusivo OS)"]
+        BR["SerialMqttBridge\n(src/mqtt/bridge.py)\nCorrelación REQ/ACK"]
+        DB[("SQLite WAL\nexperimentos.db\n(experimentos, mediciones, eventos)")]
+        ML["DryingPredictor\n(RandomForestRegressor .pkl)\nInferencia local en Python"]
+        REC["MqttTelemetryRecorder\n(src/mqtt/recorder.py)"]
+        STR["App Web Streamlit\n(app.py :8501)\nMonitoreo, Control, Experimentos"]
+        LOCK --- BR
+        BR -->|"Persistencia directa"| DB
+        STR <-->|"Consultas/Indicadores"| DB
+        STR -->|"Inferencia local"| ML
+    end
+
+    subgraph CLOUD["3. Mensajería Cloud (EMQX)"]
+        EMQX(("Broker EMQX\ncafes.duckdns.org:443\nMQTT 3.1.1 sobre WSS/TLS"))
+    end
+
+    subgraph CLIENTS["4. Clientes Remotos y Simulación"]
+        MOB["App Multiplataforma Flutter\n(Android / Web / Desktop)\n6 pantallas + REQ/ACK"]
+        VNODE["Nodos Virtuales\n(sim1..sim4)\nsimulado=true (sin cmd)"]
+    end
+
+    MCU <-->|"USB Serial 9600 bps\nTEL (9 cols) / REQ / ACK"| BR
+    BR <-->|"WSS/TLS QoS 1\ntelemetria, estado, cmd, ack"| EMQX
+    EMQX <-->|"WSS/TLS QoS 1"| STR
+    EMQX <-->|"WSS/TLS QoS 1"| MOB
+    EMQX -->|"telemetria"| REC
+    REC -->|"INSERT OR IGNORE"| DB
+    VNODE -->|"telemetria (solo sim)"| EMQX
+

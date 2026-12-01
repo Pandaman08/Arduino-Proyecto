@@ -1,0 +1,9 @@
+{
+  "ARTICULO_FASE3.docx": "505143980e00e119f5d4096e2900e2d781fb3bc943973e3386525c508300b013",
+  "data/dataset_secado_cafe.csv": "7340c724655c70460aea6665acacc79120b4a18ce35c5426cb93a6323c648711",
+  "models/modelo_secado.pkl": "edf4477444acdab287455109084186079a306f684d9ee53ca1e24b7096321f8f",
+  "src/config.py": "b5033be750b065a17dc97629aa3a1d3cbb7329985a449f767b09dbca58db77b1",
+  "src/ml/model_manager.py": "719b798245ef8193b125d3288d61476c1a62249ad9eb055f610657de297b540a",
+  "src/ml/prepare_zenodo_dataset.py": "a79894073aad53b137fa0632d21d522315f56f236d51106db2fd14100cadcbb1",
+  "firmware/arduino_secado/arduino_secado.ino": "3ef197051f0cbf246a004c68ef72ae787f17a2b157deb343361b0962cc7a1e7e"
+}

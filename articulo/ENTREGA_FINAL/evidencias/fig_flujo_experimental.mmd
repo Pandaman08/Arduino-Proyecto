@@ -1,0 +1,9 @@
+flowchart TD
+    A["1. Crear corrida\n(batch_id, pair_id, grain_type, phase: antes|despues, origin)"] --> B["2. Enviar comando al nodo\nantes -> MODO:MONITOREO\ndespues -> MODO:CONTROL"]
+    B --> C{"¿ACK correlacionado\ndel Arduino?"}
+    C -- "No / Timeout" --> D["Corrida permanece en 'preparado'\n(se registra evento de rechazo)"]
+    C -- "Sí" --> E["3. Estado 'ejecutando'\nRegistro continuo en mediciones (WAL + dedup_key)"]
+    E --> F["4. Pausar / Reanudar\n(con ACK de hardware si es real)"]
+    F --> G["5. Finalizar corrida\n(registrar peso final, humedad final y completion_criterion)"]
+    G --> H["6. Análisis reproducible\nindicators.py + statistics.py\n(emparejamiento estricto por pair_id, excluye simulado)"]
+
